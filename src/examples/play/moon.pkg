@@ -3,17 +3,7 @@ import {
 }
 
 options(
-  link: {
-    "js": {
-      "exports": [
-        "parse_version",
-        "parse_range",
-        "check_all",
-        "bump",
-        "compare",
-        "grammars",
-      ],
-      "format": "esm",
-    },
-  },
+  link: { "js": { "format": "esm" } },
 )
+
+pkgtype(kind: "foreign_library")

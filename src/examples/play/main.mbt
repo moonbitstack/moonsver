@@ -52,6 +52,7 @@ fn build_array(v : @moonsver.Version) -> Array[String] {
 
 ///|
 /// Parse one version and return its parts.
+#export_name("parse_version")
 pub fn parse_version(s : String) -> String {
   try {
     let v = @moonsver.Version::parse(s)
@@ -76,6 +77,7 @@ pub fn parse_version(s : String) -> String {
 
 ///|
 /// Parse a range and show its expanded comparator sets.
+#export_name("parse_range")
 pub fn parse_range(s : String, syntax : String) -> String {
   try {
     let syn = pick_syntax(syntax)
@@ -120,6 +122,7 @@ fn split_versions(text : String) -> Array[String] {
 /// The core of the playground: for each version, does it fit the range, and
 /// what is the version order? Rows keep the input order; `sorted` is the same
 /// versions in ascending precedence.
+#export_name("check_all")
 pub fn check_all(
   range_text : String,
   versions_text : String,
@@ -199,6 +202,7 @@ pub fn check_all(
 
 ///|
 /// Apply a release bump.
+#export_name("bump")
 pub fn bump(version_text : String, release : String) -> String {
   try {
     let v = @moonsver.Version::parse(version_text)
@@ -217,6 +221,7 @@ pub fn bump(version_text : String, release : String) -> String {
 
 ///|
 /// Precedence comparison of two versions: `-1`, `0` or `1`.
+#export_name("compare")
 pub fn compare(a : String, b : String) -> String {
   try {
     let va = @moonsver.Version::parse(a)
@@ -236,6 +241,7 @@ pub fn compare(a : String, b : String) -> String {
 
 ///|
 /// How the four grammars read the same range string.
+#export_name("grammars")
 pub fn grammars(range_text : String) -> String {
   let names : Array[String] = ["npm", "cargo", "ruby", "strict"]
   let out : Array[Json] = []
