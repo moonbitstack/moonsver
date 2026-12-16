@@ -84,7 +84,7 @@ pub impl Eq for Identifier with fn equal(self : Identifier, other : Identifier) 
 }
 
 ///|
-pub extend Identifier with Compare::{compare, op_lt, op_le, op_gt, op_ge}
+pub extend Identifier with Compare::{compare, lt, le, gt, ge}
 
 ///|
 /// Precedence rules for prerelease identifiers (SemVer 2.0.0 §11.4):

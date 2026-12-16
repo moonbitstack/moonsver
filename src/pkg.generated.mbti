@@ -75,15 +75,15 @@ pub fn Identifier::as_bigint(Self) -> @bigint.BigInt?
 pub fn Identifier::as_int(Self) -> Int32?
 pub fn Identifier::compare(Self, Self) -> Int32
 pub fn Identifier::equal(Self, Self) -> Bool
+pub fn Identifier::ge(Self, Self) -> Bool
+pub fn Identifier::gt(Self, Self) -> Bool
 pub fn Identifier::hash(Self) -> Int32
 pub fn Identifier::hash_combine(Self, Hasher) -> Unit
 pub fn Identifier::is_numeric(Self) -> Bool
+pub fn Identifier::le(Self, Self) -> Bool
+pub fn Identifier::lt(Self, Self) -> Bool
 pub fn Identifier::not_equal(Self, Self) -> Bool
 pub fn Identifier::numeric(Int32) -> Self
-pub fn Identifier::op_ge(Self, Self) -> Bool
-pub fn Identifier::op_gt(Self, Self) -> Bool
-pub fn Identifier::op_le(Self, Self) -> Bool
-pub fn Identifier::op_lt(Self, Self) -> Bool
 pub fn Identifier::output(Self, &Logger) -> Unit
 pub fn Identifier::to_repr(Self) -> @debug.Repr
 pub fn Identifier::to_string(Self) -> String
@@ -219,19 +219,19 @@ pub fn Version::core_string(Self) -> String
 pub fn Version::equal(Self, Self) -> Bool
 pub fn Version::from_bigint(@bigint.BigInt, @bigint.BigInt, @bigint.BigInt) -> Self
 pub fn Version::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn Version::ge(Self, Self) -> Bool
+pub fn Version::gt(Self, Self) -> Bool
 pub fn Version::hash(Self) -> Int32
 pub fn Version::hash_combine(Self, Hasher) -> Unit
 pub fn Version::inc(Self, Release) -> Self
 pub fn Version::is_prerelease(Self) -> Bool
 pub fn Version::is_stable(Self) -> Bool
+pub fn Version::le(Self, Self) -> Bool
+pub fn Version::lt(Self, Self) -> Bool
 pub fn Version::major(Self) -> @bigint.BigInt
 pub fn Version::minor(Self) -> @bigint.BigInt
 pub fn Version::new(Int32, Int32, Int32) -> Self
 pub fn Version::not_equal(Self, Self) -> Bool
-pub fn Version::op_ge(Self, Self) -> Bool
-pub fn Version::op_gt(Self, Self) -> Bool
-pub fn Version::op_le(Self, Self) -> Bool
-pub fn Version::op_lt(Self, Self) -> Bool
 pub fn Version::output(Self, &Logger) -> Unit
 pub fn Version::parse(String, syntax? : Syntax) -> Self raise Refused
 pub fn Version::patch(Self) -> @bigint.BigInt

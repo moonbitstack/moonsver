@@ -240,6 +240,10 @@ assert_eq(j.stringify(), "\">=1.2.3, <2.0.0\"")
 $ moon run src/examples/tour
 ```
 
+## Conformance
+
+All passes: SemVer 2.0.0 specification vector suite, npm/Cargo/Ruby range grammar vectors, and JSON round-trip checks (`moon test --target all`).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

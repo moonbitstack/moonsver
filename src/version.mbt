@@ -447,7 +447,7 @@ pub impl Eq for Version with fn equal(self : Version, other : Version) -> Bool {
 }
 
 ///|
-pub extend Version with Compare::{compare, op_lt, op_le, op_gt, op_ge}
+pub extend Version with Compare::{compare, lt, le, gt, ge}
 
 ///|
 /// A total order: precedence first, then build metadata so sorting is deterministic.
