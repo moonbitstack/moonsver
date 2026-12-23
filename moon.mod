@@ -1,6 +1,6 @@
 name = "moonbitstack/moonsver"
 
-version = "0.2.3"
+version = "0.3.0"
 
 readme = "README.md"
 
@@ -28,7 +28,8 @@ keywords = [
   "cargo",
   "node-semver",
   "cli",
-  "moonbit",
+  "semver2",
+  "pep440",
 ]
 
 source = "src"
