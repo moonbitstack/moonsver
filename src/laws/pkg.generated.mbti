@@ -6,7 +6,19 @@ pub fn law_bump_major_strict(Int32, Int32, Int32) -> Bool
 
 pub fn law_bump_minor_strict(Int32, Int32, Int32) -> Bool
 
+pub fn law_demorgan_intersect(Int32, Int32, Int32, Int32, Int32) -> Bool
+
+pub fn law_demorgan_union(Int32, Int32, Int32, Int32, Int32) -> Bool
+
+pub fn law_intersect_satisfies(Int32, Int32, Int32, Int32, Int32) -> Bool
+
+pub fn law_interval_difference(Int32, Int32, Int32, Int32, Int32) -> Bool
+
 pub fn law_precedence_transitive(Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Bool
+
+pub fn law_subset_transitive(Int32, Int32, Int32, Int32, Int32, Int32) -> Bool
+
+pub fn law_unit_prop_monotone(Int32, Int32, Int32, Int32, Int32) -> Bool
 
 // Errors
 

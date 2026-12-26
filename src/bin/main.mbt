@@ -1,54 +1,32 @@
 ///|
-/// The moonsver command line tool.
-///
-/// Parse, compare and sort versions, apply bumps, expand and test ranges.
-/// Built for moonctl and the website's version automation to call directly.
-
-///|
+/// The moonsver command line tool: SemVer 2.0.0, intervals, API diff, and PubGrub solve.
 let usage_text : String =
-  #|moonsver — a SemVer 2.0.0 toolkit
-  #|
+  #|moonsver — SemVer 2.0.0, intervals, API diff, and PubGrub solver
   #|Usage:
-  #|  moonsver parse <version>...            parse and print the canonical form
-  #|  moonsver compare <a> <b>               compare precedence, printing -1 / 0 / 1
-  #|  moonsver sort <version>...             sort ascending
-  #|  moonsver bump <release> <version>      apply a bump
-  #|  moonsver range <range>                 print the expanded range
-  #|  moonsver satisfies <version> <range>   does the version satisfy the range?
-  #|  moonsver max <range> <version>...      highest satisfying version
-  #|  moonsver min <range> <version>...      lowest satisfying version
-  #|  moonsver syntax                        list the grammar presets
-  #|
-  #|Bump kinds (release):
-  #|  major minor patch premajor preminor prepatch prerelease stable
-  #|
-  #|Options:
-  #|  --syntax <npm|cargo|ruby|strict>       grammar to use (npm by default)
-  #|  --json                                 print JSON
-  #|  -h, --help                             show this help
-  #|
-  #|Exit codes:
-  #|  0      the command ran (satisfies false, and max/min with no match, are still
-  #|         0 — read stdout for the answer)
-  #|  other  bad arguments or a parse failure, with details on stderr
+  #|  moonsver parse|sort <v>... | compare <a> <b> | bump <rel> <v>
+  #|  moonsver range <r> | satisfies <v> <r> | max|min <r> <v>...
+  #|  moonsver interval <union|intersect|diff|simplify> <rA> [rB]
+  #|  moonsver solve <manifest-json> | diff <cur> <next> <change>... | syntax
+  #|Options: --syntax <name>  --strategy <highest|minimal>  --no-cargo-zero  --json  -h
 
 ///|
-fn[T] die(message : String) -> T {
-  eprintln(message)
+fn[T] die(msg : String) -> T {
+  eprintln(msg)
   abort("")
 }
 
 ///|
 fn syntax_of(name : String) -> @moonsver.Syntax {
-  match @moonsver.Syntax::from_name(name) {
-    Some(s) => s
-    None => die("unknown grammar: \{name} (try npm, cargo, ruby or strict)")
-  }
+  @moonsver.Syntax::from_name(name).unwrap_or_else(() => {
+    die("unknown grammar: \{name}")
+  })
 }
 
 ///|
 struct Options {
   syntax : @moonsver.Syntax
+  strategy : @solve.ResolutionStrategy
+  cargo_zero : Bool
   json : Bool
   positional : Array[String]
 }
@@ -56,6 +34,8 @@ struct Options {
 ///|
 fn parse_args(argv : Array[String]) -> Options {
   let mut syntax = @moonsver.Syntax::npm()
+  let mut strategy : @solve.ResolutionStrategy = Highest
+  let mut cargo_zero = true
   let mut json = false
   let positional : Array[String] = []
   let mut i = 1
@@ -63,57 +43,39 @@ fn parse_args(argv : Array[String]) -> Options {
     let a = argv[i]
     if a == "--json" {
       json = true
-    } else if a == "--syntax" {
+    } else if a == "--no-cargo-zero" {
+      cargo_zero = false
+    } else if a == "--syntax" && i + 1 < argv.length() {
       i = i + 1
-      if i >= argv.length() {
-        die("--syntax needs a value")
-      }
       syntax = syntax_of(argv[i])
     } else if a.has_prefix("--syntax=") {
       syntax = syntax_of(a[9:].to_owned())
-    } else if a == "-h" || a == "--help" || a == "help" {
+    } else if a == "--strategy" && i + 1 < argv.length() {
+      i = i + 1
+      strategy = if argv[i] == "minimal" { Minimal } else { Highest }
+    } else if a.has_prefix("--strategy=") {
+      strategy = if a[11:].to_owned() == "minimal" { Minimal } else { Highest }
+    } else if a is ("-h" | "--help" | "help") {
       positional.push("help")
     } else {
       positional.push(a)
     }
     i = i + 1
   }
-  { syntax, json, positional, }
+  { syntax, strategy, cargo_zero, json, positional, }
 }
 
 ///|
-fn version_json(input : String, v : @moonsver.Version) -> Json {
-  let obj : Map[String, Json] = Map([])
-  obj["input"] = Json::string(input)
-  obj["normalised"] = Json::string(v.to_string())
-  obj["major"] = Json::string(v.major().to_string())
-  obj["minor"] = Json::string(v.minor().to_string())
-  obj["patch"] = Json::string(v.patch().to_string())
-  let pre : Array[Json] = []
-  for id in v.prerelease() {
-    pre.push(Json::string(id.to_string()))
-  }
-  obj["prerelease"] = Json::array(pre)
-  let build : Array[Json] = []
-  for id in v.build() {
-    build.push(Json::string(id))
-  }
-  obj["build"] = Json::array(build)
-  obj["is_prerelease"] = Json::boolean(v.is_prerelease())
-  Json::object(obj)
-}
-
-///|
-fn parse_one(input : String, syntax : @moonsver.Syntax) -> @moonsver.Version {
-  @moonsver.Version::parse(input, syntax~) catch {
-    e => die("could not parse \{input}: \{e}")
+fn parse_one(s : String, syntax : @moonsver.Syntax) -> @moonsver.Version {
+  @moonsver.Version::parse(s, syntax~) catch {
+    e => die("could not parse \{s}: \{e}")
   }
 }
 
 ///|
-fn range_of(input : String, syntax : @moonsver.Syntax) -> @moonsver.Range {
-  @moonsver.Range::parse(input, syntax~) catch {
-    e => die("could not parse the range \{input}: \{e}")
+fn range_of(s : String, syntax : @moonsver.Syntax) -> @moonsver.Range {
+  @moonsver.Range::parse(s, syntax~) catch {
+    e => die("could not parse range \{s}: \{e}")
   }
 }
 
@@ -122,119 +84,193 @@ fn cmd_parse(args : ArrayView[String], opts : Options) -> Unit {
   if args.is_empty() {
     die("parse needs at least one version")
   }
-  let results : Array[Json] = []
+  let out : Array[Json] = []
   for input in args {
     let v = parse_one(input, opts.syntax)
     if opts.json {
-      results.push(version_json(input, v))
+      let pre = v.prerelease().map(id => Json::string(id.to_string()))
+      let bld = v.build().map(Json::string)
+      let obj : Map[String, Json] = Map([
+        ("input", Json::string(input)),
+        ("normalised", Json::string(v.to_string())),
+        ("major", Json::string(v.major().to_string())),
+        ("minor", Json::string(v.minor().to_string())),
+        ("patch", Json::string(v.patch().to_string())),
+        ("prerelease", Json::array(pre)),
+        ("build", Json::array(bld)),
+        ("is_prerelease", Json::boolean(v.is_prerelease())),
+      ])
+      out.push(Json::object(obj))
     } else {
       println(v.to_string())
     }
   }
   if opts.json {
-    println(Json::stringify(Json::array(results), indent=2))
+    println(Json::stringify(Json::array(out), indent=2))
   }
 }
 
 ///|
-fn cmd_compare(args : ArrayView[String], _opts : Options) -> Unit {
-  if args.length() != 2 {
-    die("compare needs two versions")
+fn print_json_obj(pairs : Array[(String, Json)]) -> Unit {
+  println(Json::stringify(Json::object(Map(pairs)), indent=2))
+}
+
+///|
+fn cmd_interval(args : ArrayView[String], opts : Options) -> Unit {
+  if args.length() < 2 {
+    die("interval needs <union|intersect|diff|simplify> <rA> [rB]")
   }
-  let a = parse_one(args[0], @moonsver.Syntax::npm())
-  let b = parse_one(args[1], @moonsver.Syntax::npm())
-  let d = a.precedence_cmp(b)
-  println(d.to_string())
-  if d == 0 && a != b {
-    eprintln("same precedence, but the versions differ (build metadata)")
+  let (op, a) = (args[0], range_of(args[1], opts.syntax))
+  let res = match op {
+    "simplify" => a.simplify(syntax=opts.syntax)
+    "union" | "intersect" | "diff" => {
+      if args.length() != 3 {
+        die("interval \{op} needs two ranges")
+      }
+      let b = range_of(args[2], opts.syntax)
+      if op == "union" {
+        a | b
+      } else if op == "intersect" {
+        a & b
+      } else {
+        a - b
+      }
+    }
+    _ => die("unknown interval op: \{op}")
+  }
+  let short = res.format_short(syntax=opts.syntax)
+  if opts.json {
+    print_json_obj([
+      ("op", Json::string(op)),
+      ("range", Json::string(res.to_string())),
+      ("short", Json::string(short)),
+      ("empty", Json::boolean(res.is_empty())),
+    ])
+  } else {
+    println(if op == "simplify" { short } else { res.to_string() })
   }
 }
 
 ///|
-fn cmd_sort(args : ArrayView[String], opts : Options) -> Unit {
-  if args.is_empty() {
-    die("sort needs at least one version")
+fn cmd_solve(args : ArrayView[String], opts : Options) -> Unit {
+  if args.length() != 1 {
+    die("solve needs one JSON manifest argument")
   }
-  let versions : Array[@moonsver.Version] = []
-  for input in args {
-    versions.push(parse_one(input, opts.syntax))
+  let doc = @json.parse(args[0]) catch {
+    e => die("invalid JSON manifest: \{e}")
   }
-  versions.sort()
-  for v in versions {
-    println(v.to_string())
+  guard doc is Object(obj) else { die("manifest must be a JSON object") }
+  guard obj.get("root") is Some(String(root)) else {
+    die("manifest missing 'root'")
+  }
+  guard obj.get("version") is Some(String(rv_s)) else {
+    die("manifest missing 'version'")
+  }
+  let root_ver = parse_one(rv_s, opts.syntax)
+  let strat = match obj.get("strategy") {
+    Some(String("minimal")) => @solve.ResolutionStrategy::Minimal
+    Some(String("highest")) => @solve.ResolutionStrategy::Highest
+    _ => opts.strategy
+  }
+  let prov = @solve.OfflineDependencyProvider::new()
+  if obj.get("packages") is Some(Object(pkgs)) {
+    for pkg, vj in pkgs {
+      guard vj is Object(vers) else {
+        die("versions for \{pkg} must be an object")
+      }
+      for vs, dj in vers {
+        guard dj is Object(dm) else {
+          die("deps for \{pkg}@\{vs} must be an object")
+        }
+        let deps : Map[String, String] = Map([])
+        for d, r in dm {
+          guard r is String(rs) else { die("range must be string") }
+          deps[d] = rs
+        }
+        prov.add_str(pkg, vs, deps, syntax=opts.syntax) catch {
+          e => die("bad spec: \{e}")
+        }
+      }
+    }
+  }
+  let sol = @solve.resolve(prov, root, root_ver, strategy=strat) catch {
+    @solve.Unsatisfiable(tree) => {
+      if opts.json {
+        eprintln(
+          Json::stringify(
+            Json::object(
+              Map([("ok", Json::boolean(false)), ("derivation", tree.to_json())]),
+            ),
+            indent=2,
+          ),
+        )
+      } else {
+        eprintln(tree.to_string())
+      }
+      abort("")
+    }
+    e => die(e.to_string())
+  }
+  @solve.verify_solution(prov, root, root_ver, sol) catch {
+    e => die(e.to_string())
+  }
+  let keys : Array[String] = []
+  for k, _ in sol {
+    keys.push(k)
+  }
+  keys.sort()
+  if opts.json {
+    let locked : Map[String, Json] = Map([])
+    for k in keys {
+      locked[k] = Json::string(sol[k].to_string())
+    }
+    print_json_obj([
+      ("ok", Json::boolean(true)),
+      ("locked", Json::object(locked)),
+    ])
+  } else {
+    for k in keys {
+      println("\{k}=\{sol[k]}")
+    }
   }
 }
 
 ///|
-fn cmd_bump(args : ArrayView[String], opts : Options) -> Unit {
-  if args.length() != 2 {
-    die("bump needs a bump kind and a version")
+fn cmd_diff(args : ArrayView[String], opts : Options) -> Unit {
+  if args.length() < 3 {
+    die("diff needs <current> <proposed> <change>...")
   }
-  let release = @moonsver.Release::parse(args[0]) catch {
+  let (cur, next) = (
+    parse_one(args[0], opts.syntax),
+    parse_one(args[1], opts.syntax),
+  )
+  let changes = args[2:].map(s => {
+    @moonsver.ApiChange::parse(s) catch {
+      e => die(e.message())
+    }
+  })
+  let req = @moonsver.classify_bump(
+    cur,
+    changes[:],
+    cargo_zero_rule=opts.cargo_zero,
+  )
+  @moonsver.verify_bump_guard(
+    cur,
+    next,
+    changes[:],
+    cargo_zero_rule=opts.cargo_zero,
+  ) catch {
     e => die(e.message())
   }
-  let v = parse_one(args[1], opts.syntax)
-  println(v.inc(release).to_string())
-}
-
-///|
-fn cmd_range(args : ArrayView[String], opts : Options) -> Unit {
-  if args.length() != 1 {
-    die("range needs one range")
-  }
-  let r = range_of(args[0], opts.syntax)
   if opts.json {
-    println(Json::stringify(Json::string(r.to_string())))
+    print_json_obj([
+      ("ok", Json::boolean(true)),
+      ("required", Json::string(req.to_string())),
+      ("current", Json::string(cur.to_string())),
+      ("proposed", Json::string(next.to_string())),
+    ])
   } else {
-    println(r.to_string())
-  }
-}
-
-///|
-fn cmd_satisfies(args : ArrayView[String], opts : Options) -> Unit {
-  if args.length() != 2 {
-    die("satisfies needs a version and a range")
-  }
-  let v = parse_one(args[0], opts.syntax)
-  let r = range_of(args[1], opts.syntax)
-  let ok = r.satisfies(v)
-  if opts.json {
-    println(Json::stringify(Json::boolean(ok)))
-  } else {
-    println(ok.to_string())
-  }
-}
-
-///|
-fn cmd_extreme(
-  args : ArrayView[String],
-  opts : Options,
-  want_max : Bool,
-) -> Unit {
-  if args.length() < 2 {
-    die("needs a range and one or more versions")
-  }
-  let r = range_of(args[0], opts.syntax)
-  let versions : Array[@moonsver.Version] = []
-  for i in 1..<args.length() {
-    versions.push(parse_one(args[i], opts.syntax))
-  }
-  let found = if want_max {
-    r.max_satisfying(versions)
-  } else {
-    r.min_satisfying(versions)
-  }
-  match found {
-    Some(v) => println(v.to_string())
-    None => ()
-  }
-}
-
-///|
-fn cmd_syntax() -> Unit {
-  for name in ["npm", "cargo", "ruby", "strict"] {
-    let s = syntax_of(name)
-    println("\{name}: \{s}")
+    println("ok (required: \{req})")
   }
 }
 
@@ -245,19 +281,94 @@ fn main {
     println(usage_text)
     return
   }
-  let cmd = opts.positional[0]
-  let rest = opts.positional[1:]
+  let (cmd, rest) = (opts.positional[0], opts.positional[1:])
   match cmd {
     "help" => println(usage_text)
     "parse" => cmd_parse(rest, opts)
-    "compare" => cmd_compare(rest, opts)
-    "sort" => cmd_sort(rest, opts)
-    "bump" => cmd_bump(rest, opts)
-    "range" => cmd_range(rest, opts)
-    "satisfies" => cmd_satisfies(rest, opts)
-    "max" => cmd_extreme(rest, opts, true)
-    "min" => cmd_extreme(rest, opts, false)
-    "syntax" => cmd_syntax()
+    "compare" => {
+      if rest.length() != 2 {
+        die("compare needs two versions")
+      }
+      let (a, b) = (
+        parse_one(rest[0], @moonsver.Syntax::npm()),
+        parse_one(rest[1], @moonsver.Syntax::npm()),
+      )
+      let d = a.precedence_cmp(b)
+      println(d.to_string())
+      if d == 0 && a != b {
+        eprintln("same precedence, but the versions differ (build metadata)")
+      }
+    }
+    "sort" => {
+      if rest.is_empty() {
+        die("sort needs at least one version")
+      }
+      let vs = rest.map(s => parse_one(s, opts.syntax))
+      vs.sort()
+      for v in vs {
+        println(v.to_string())
+      }
+    }
+    "bump" => {
+      if rest.length() != 2 {
+        die("bump needs a bump kind and a version")
+      }
+      let rel = @moonsver.Release::parse(rest[0]) catch {
+        e => die(e.message())
+      }
+      println(parse_one(rest[1], opts.syntax).inc(rel).to_string())
+    }
+    "range" => {
+      if rest.length() != 1 {
+        die("range needs one range")
+      }
+      let r = range_of(rest[0], opts.syntax)
+      println(
+        if opts.json {
+          Json::stringify(Json::string(r.to_string()))
+        } else {
+          r.to_string()
+        },
+      )
+    }
+    "satisfies" => {
+      if rest.length() != 2 {
+        die("satisfies needs a version and a range")
+      }
+      let ok = range_of(rest[1], opts.syntax).satisfies(
+        parse_one(rest[0], opts.syntax),
+      )
+      println(
+        if opts.json {
+          Json::stringify(Json::boolean(ok))
+        } else {
+          ok.to_string()
+        },
+      )
+    }
+    "max" | "min" => {
+      if rest.length() < 2 {
+        die("needs a range and one or more versions")
+      }
+      let r = range_of(rest[0], opts.syntax)
+      let vs = rest[1:].map(s => parse_one(s, opts.syntax))
+      let found = if cmd == "max" {
+        r.max_satisfying(vs)
+      } else {
+        r.min_satisfying(vs)
+      }
+      if found is Some(v) {
+        println(v.to_string())
+      }
+    }
+    "interval" => cmd_interval(rest, opts)
+    "solve" => cmd_solve(rest, opts)
+    "diff" => cmd_diff(rest, opts)
+    "syntax" =>
+      for
+        name in ["npm", "cargo", "ruby", "strict", "maven", "pep440", "go_mod"] {
+        println("\{name}: \{syntax_of(name)}")
+      }
     _ => {
       eprintln("unknown command: \{cmd}")
       println(usage_text)

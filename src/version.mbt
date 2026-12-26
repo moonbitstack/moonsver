@@ -15,15 +15,33 @@ pub struct Version {
 }
 
 ///|
+fn zero() -> @bigint.BigInt {
+  @bigint.BigInt::from_int(0)
+}
+
+///|
+fn one() -> @bigint.BigInt {
+  @bigint.BigInt::from_int(1)
+}
+
+///|
+fn mk(
+  major : @bigint.BigInt,
+  minor : @bigint.BigInt,
+  patch : @bigint.BigInt,
+) -> Version {
+  { major, minor, patch, pre: [], build: [], }
+}
+
+///|
 /// Build a version from three `Int`s, with no prerelease and no build metadata.
+#as_free_fn(version)
 pub fn Version::new(major : Int32, minor : Int32, patch : Int32) -> Version {
-  {
-    major: @bigint.BigInt::from_int(major),
-    minor: @bigint.BigInt::from_int(minor),
-    patch: @bigint.BigInt::from_int(patch),
-    pre: [],
-    build: [],
-  }
+  mk(
+    @bigint.BigInt::from_int(major),
+    @bigint.BigInt::from_int(minor),
+    @bigint.BigInt::from_int(patch),
+  )
 }
 
 ///|
@@ -33,7 +51,19 @@ pub fn Version::from_bigint(
   minor : @bigint.BigInt,
   patch : @bigint.BigInt,
 ) -> Version {
-  { major, minor, patch, pre: [], build: [], }
+  mk(major, minor, patch)
+}
+
+///|
+/// Build a version from explicit core numbers, prerelease and build identifiers.
+pub fn Version::from_parts(
+  major : @bigint.BigInt,
+  minor : @bigint.BigInt,
+  patch : @bigint.BigInt,
+  pre~ : Array[Identifier] = [],
+  build~ : Array[String] = [],
+) -> Version {
+  { major, minor, patch, pre: pre.copy(), build: build.copy(), }
 }
 
 ///|
@@ -89,225 +119,22 @@ pub fn Version::same_core(self : Version, other : Version) -> Bool {
 ///|
 /// Keep the three numbers only, dropping prerelease and build metadata.
 pub fn Version::core(self : Version) -> Version {
-  {
-    major: self.major,
-    minor: self.minor,
-    patch: self.patch,
-    pre: [],
-    build: [],
+  mk(self.major, self.minor, self.patch)
+}
+
+///|
+fn Version::without_build(self : Version) -> Version {
+  if self.build.is_empty() {
+    self
+  } else {
+    Version::from_parts(self.major, self.minor, self.patch, pre=self.pre)
   }
 }
 
 ///|
 /// The `major.minor.patch` form, without prerelease or build metadata.
 pub fn Version::core_string(self : Version) -> String {
-  let sb = StringBuilder()
-  sb.write_string(self.major.to_string())
-  sb.write_string(".")
-  sb.write_string(self.minor.to_string())
-  sb.write_string(".")
-  sb.write_string(self.patch.to_string())
-  sb.to_string()
-}
-
-///|
-/// Parse a version.
-///
-/// The npm grammar is the default, so `v1.2.3`, `=1.2.3` and surrounding whitespace
-/// are all fine. Pass `syntax=Syntax::strict()` to hold to the spec exactly.
-pub fn Version::parse(
-  s : String,
-  syntax~ : Syntax = Syntax::npm(),
-) -> Version raise Refused {
-  parse_version_full(s, syntax)
-}
-
-///|
-fn parse_version_full(s : String, syn : Syntax) -> Version raise Refused {
-  let cur = Cursor::new(s)
-  if syn.trim {
-    cur.skip_spaces()
-  }
-  if cur.eof() {
-    fail(EmptyInput, "empty version string", 0)
-  }
-  let v = parse_version_at(cur, syn)
-  if syn.trim {
-    cur.skip_spaces()
-  }
-  if !cur.eof() {
-    let what = match cur.peek() {
-      Some(c) => describe_char(c)
-      None => "end of input"
-    }
-    fail(UnexpectedChar, "unexpected \{what} after the version", cur.pos)
-  }
-  v
-}
-
-///|
-fn parse_version_at(cur : Cursor, syn : Syntax) -> Version raise Refused {
-  if syn.allow_v_prefix {
-    match cur.peek() {
-      Some('v') | Some('V') => cur.bump()
-      _ => ()
-    }
-  }
-  if syn.allow_equals_prefix {
-    if cur.eat('=') {
-      ()
-    }
-  }
-  let major = parse_number(cur, "major")
-  if !cur.eat('.') {
-    if cur.eof() {
-      fail(
-        UnexpectedEnd,
-        "version ends early: expected '.' and a minor number",
-        cur.pos,
-      )
-    } else {
-      fail(UnexpectedChar, "expected the first '.' separator", cur.pos)
-    }
-  }
-  let minor = parse_number(cur, "minor")
-  if !cur.eat('.') {
-    if cur.eof() {
-      fail(
-        UnexpectedEnd,
-        "version ends early: expected '.' and a patch number",
-        cur.pos,
-      )
-    } else {
-      fail(UnexpectedChar, "expected the second '.' separator", cur.pos)
-    }
-  }
-  let patch = parse_number(cur, "patch")
-  let mut pre : Array[Identifier] = []
-  if cur.peek() == Some('-') {
-    cur.bump()
-    pre = parse_prerelease_ids(cur)
-  }
-  let mut build : Array[String] = []
-  if cur.peek() == Some('+') {
-    if !syn.allow_build_metadata {
-      fail(
-        UnsupportedSyntax,
-        "this grammar does not accept build metadata",
-        cur.pos,
-      )
-    }
-    cur.bump()
-    build = parse_build_ids(cur)
-  }
-  { major, minor, patch, pre, build, }
-}
-
-///|
-/// Parse a numeric component: decimal digits, no leading zero unless the value is `0`.
-fn parse_number(cur : Cursor, what : String) -> @bigint.BigInt raise Refused {
-  let start = cur.pos
-  while true {
-    match cur.peek() {
-      Some(c) => if is_digit(c) { cur.bump() } else { break }
-      None => break
-    }
-  }
-  if cur.pos == start {
-    fail(InvalidNumber, "expected a decimal \{what} number here", cur.pos)
-  }
-  let text = cur.slice(start, cur.pos)
-  if text.length() > 1 && text.get_char(0) == Some('0') {
-    fail(LeadingZero, "\{what} number has a leading zero: \{text}", start)
-  }
-  @string.parse_bigint(text) catch {
-    _ => fail(InvalidNumber, "\{what} number is not a number: \{text}", start)
-  }
-}
-
-///|
-/// Parse the prerelease identifiers after `-` (the `-` is already consumed).
-fn parse_prerelease_ids(cur : Cursor) -> Array[Identifier] raise Refused {
-  let ids : Array[Identifier] = []
-  while true {
-    let start = cur.pos
-    while true {
-      match cur.peek() {
-        Some(c) => if is_identifier_char(c) { cur.bump() } else { break }
-        None => break
-      }
-    }
-    if cur.pos == start {
-      fail(EmptyIdentifier, "prerelease identifier is empty", cur.pos)
-    }
-    let text = cur.slice(start, cur.pos)
-    ids.push(parse_identifier(text, true, start))
-    if cur.eat('.') {
-      continue
-    } else {
-      break
-    }
-  }
-  ids
-}
-
-///|
-/// Parse the build metadata identifiers after `+` (the `+` is already consumed).
-fn parse_build_ids(cur : Cursor) -> Array[String] raise Refused {
-  let ids : Array[String] = []
-  while true {
-    let start = cur.pos
-    while true {
-      match cur.peek() {
-        Some(c) => if is_identifier_char(c) { cur.bump() } else { break }
-        None => break
-      }
-    }
-    if cur.pos == start {
-      fail(EmptyIdentifier, "build metadata identifier is empty", cur.pos)
-    }
-    ids.push(cur.slice(start, cur.pos))
-    if cur.eat('.') {
-      continue
-    } else {
-      break
-    }
-  }
-  ids
-}
-
-///|
-/// Turn a run of identifier text into an `Identifier`.
-///
-/// All-digit text becomes numeric. A numeric prerelease identifier may not carry a
-/// leading zero; build metadata may, since it never takes part in precedence.
-fn parse_identifier(
-  text : String,
-  is_prerelease : Bool,
-  position : Int32,
-) -> Identifier raise Refused {
-  let numeric = text.all(fn(c) { is_digit(c) })
-  if numeric {
-    if is_prerelease && text.length() > 1 && text.get_char(0) == Some('0') {
-      fail(
-        LeadingZero,
-        "numeric prerelease identifier has a leading zero: \{text}",
-        position,
-      )
-    }
-    Identifier::Num(
-      @string.parse_bigint(text) catch {
-        _ =>
-          fail(
-            InvalidNumber,
-            "numeric identifier is not a number: \{text}",
-            position,
-          )
-      },
-    )
-  } else {
-    Identifier::Alpha(text)
-  }
+  "\{self.major}.\{self.minor}.\{self.patch}"
 }
 
 ///|
@@ -326,101 +153,67 @@ pub fn Version::precedence_cmp(self : Version, other : Version) -> Int32 {
   }
   let c = self.patch.compare(other.patch)
   if c != 0 {
-    return c
+    c
+  } else {
+    compare_identifiers(self.pre, other.pre)
   }
-  compare_identifiers(self.pre, other.pre)
 }
 
 ///|
-fn compare_build(a : Array[String], b : Array[String]) -> Int32 {
-  if a.is_empty() && b.is_empty() {
-    return 0
+/// Deterministic total order: SemVer precedence first, then `+build` tie-breaking.
+pub fn Version::total_cmp(self : Version, other : Version) -> Int32 {
+  let c = self.precedence_cmp(other)
+  if c != 0 {
+    return c
   }
-  if a.is_empty() {
-    return -1
-  }
-  if b.is_empty() {
-    return 1
+  let (a, b) = (self.build, other.build)
+  if a.is_empty() || b.is_empty() {
+    return a.length().compare(b.length())
   }
   let n = if a.length() < b.length() { a.length() } else { b.length() }
   for i in 0..<n {
-    let c = compare_build_identifier(a[i], b[i])
-    if c != 0 {
-      return c
-    }
-  }
-  if a.length() < b.length() {
-    -1
-  } else if a.length() > b.length() {
-    1
-  } else {
-    0
-  }
-}
-
-///|
-/// Build metadata ordering: numbers without a leading zero compare numerically,
-/// everything else in ASCII order, numeric before alphanumeric. Ties only.
-fn compare_build_identifier(a : String, b : String) -> Int32 {
-  let an = is_canonical_number(a)
-  let bn = is_canonical_number(b)
-  if an && bn {
-    if a.length() != b.length() {
-      a.length().compare(b.length())
+    let an = !a[i].is_empty() &&
+      a[i].all(is_digit) &&
+      (a[i].length() == 1 || a[i].get_char(0) != Some('0'))
+    let bn = !b[i].is_empty() &&
+      b[i].all(is_digit) &&
+      (b[i].length() == 1 || b[i].get_char(0) != Some('0'))
+    let d = if an && bn {
+      if a[i].length() != b[i].length() {
+        a[i].length().compare(b[i].length())
+      } else {
+        a[i].compare(b[i])
+      }
+    } else if an {
+      -1
+    } else if bn {
+      1
     } else {
-      a.compare(b)
+      a[i].lexical_compare(b[i])
     }
-  } else if an {
-    -1
-  } else if bn {
-    1
-  } else {
-    a.lexical_compare(b)
+    if d != 0 {
+      return d
+    }
   }
+  a.length().compare(b.length())
 }
 
 ///|
-fn is_canonical_number(s : String) -> Bool {
-  if s.is_empty() {
-    return false
-  }
-  if !s.all(fn(c) { is_digit(c) }) {
-    return false
-  }
-  s.length() == 1 || s.get_char(0) != Some('0')
-}
-
-///|
-/// The canonical form: `major.minor.patch[-prerelease][+build]`.
 pub extend Version with Show::{to_string, output}
 
 ///|
 pub impl Show for Version with fn to_string(self : Version) -> String {
-  let sb = StringBuilder()
-  sb.write_string(self.major.to_string())
-  sb.write_string(".")
-  sb.write_string(self.minor.to_string())
-  sb.write_string(".")
-  sb.write_string(self.patch.to_string())
-  if !self.pre.is_empty() {
-    sb.write_string("-")
-    for i in 0..<self.pre.length() {
-      if i > 0 {
-        sb.write_string(".")
-      }
-      sb.write_string(self.pre[i].to_string())
-    }
+  let pre_s = if self.pre.is_empty() {
+    ""
+  } else {
+    "-" + self.pre.map(fn(x) { x.to_string() }).join(".")
   }
-  if !self.build.is_empty() {
-    sb.write_string("+")
-    for i in 0..<self.build.length() {
-      if i > 0 {
-        sb.write_string(".")
-      }
-      sb.write_string(self.build[i])
-    }
+  let bld_s = if self.build.is_empty() {
+    ""
+  } else {
+    "+" + self.build.join(".")
   }
-  sb.to_string()
+  "\{self.major}.\{self.minor}.\{self.patch}\{pre_s}\{bld_s}"
 }
 
 ///|
@@ -432,9 +225,6 @@ pub impl @debug.Debug for Version with fn to_repr(self : Version) -> @debug.Repr
 }
 
 ///|
-/// Full equality: the numbers, the prerelease and the build metadata all match.
-///
-/// That differs from precedence: `1.0.0+a` and `1.0.0+b` are not equal, yet rank alike.
 pub extend Version with Eq::{equal, not_equal}
 
 ///|
@@ -450,15 +240,8 @@ pub impl Eq for Version with fn equal(self : Version, other : Version) -> Bool {
 pub extend Version with Compare::{compare, lt, le, gt, ge}
 
 ///|
-/// A total order: precedence first, then build metadata so sorting is deterministic.
-///
-/// `Array::sort` gives a reproducible order while `precedence_cmp` stays true to the spec.
 pub impl Compare for Version with fn compare(self : Version, other : Version) -> Int32 {
-  let c = self.precedence_cmp(other)
-  if c != 0 {
-    return c
-  }
-  compare_build(self.build, other.build)
+  self.total_cmp(other)
 }
 
 ///|
@@ -485,9 +268,7 @@ pub impl @json.FromJson for Version with fn from_json(
   json : Json,
   path : @json.JsonPath,
 ) -> Version raise @json.JsonDecodeError {
-  let s = if json is String(s) {
-    s
-  } else {
+  guard json is String(s) else {
     raise @json.JsonDecodeError((path, "moonsver: a version must be a string"))
   }
   Version::parse(s) catch {

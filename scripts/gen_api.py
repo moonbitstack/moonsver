@@ -1,5 +1,5 @@
-"""Write docs/api.html from the package's interface file and the `///` (and
-`//`) comments in its sources, so the reference follows the code.
+"""Write docs/api.html from the package's interface files and doc comments, so
+the reference follows the code.
 
 Usage, from the repository root:
 
@@ -21,19 +21,25 @@ PACKAGES = [
         "moonsver",
         ".",
         "moonbitstack/moonsver",
-        "Semantic Versioning 2.0.0: parsing, printing, precedence, bumping and "
-        "version ranges, with the range grammar as a setting.",
+        "Semantic Versioning 2.0.0: parsing, printing, precedence, bumping, "
+        "half-open interval boolean algebra, ecosystem dialects and API bump guards.",
+    ),
+    (
+        "solve",
+        "solve",
+        "moonbitstack/moonsver/solve",
+        "Sans-I/O Nex3 PubGrub CDCL dependency version solver with Highest / Go MVS "
+        "strategies, lock-file decorators, causal derivation trees and independent certificate verifiers.",
     ),
 ]
 
 DECL = re.compile(
     r"^pub(?:\((?:all|open)\))?\s+(fn|let|struct|enum|suberror|trait|type)\s+"
-    r"([A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)"
+    r"(?:\[[^\]]+\]\s*)?([A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)"
 )
 
-# trait wiring we do not repeat as separate entries
 BOILERPLATE = re.compile(
-    r"::(equal|not_equal|output|to_repr|hash|hash_combine|op_lt|op_le|op_gt|op_ge)\("
+    r"::(equal|not_equal|output|to_repr|hash|hash_combine|op_lt|op_le|op_gt|op_ge|lt|le|gt|ge)\("
 )
 
 DEFAULT_DOCS = {
@@ -44,8 +50,9 @@ DEFAULT_DOCS = {
 }
 
 FIRST = {
-    "new", "from_bigint", "parse", "any", "default", "npm", "cargo", "ruby",
-    "strict", "from_name", "parse_version",
+    "new", "from_bigint", "from_parts", "parse", "any", "empty", "singleton",
+    "range", "default", "npm", "cargo", "ruby", "strict", "maven", "pep440",
+    "go_mod", "custom", "resolve", "from_name", "parse_version",
 }
 
 
@@ -56,7 +63,7 @@ def sources(folder):
 
 
 def docs_of(folder):
-    """Doc text by declared name; enum variants and struct fields included."""
+    """Doc text by declared name; enum variants, struct fields and trait methods included."""
     out = {}
     for lines in sources(folder):
         pending = []
@@ -79,7 +86,7 @@ def docs_of(folder):
                 if s.startswith("//"):
                     pending.append(s[2:].strip())
                     continue
-                m = re.match(r"([A-Za-z_]\w*)\s*(?::|\(|$)", s)
+                m = re.match(r"(?:fn\s+)?([A-Za-z_]\w*)\s*(?::|\(|$)", s)
                 if m:
                     note = "\n".join(pending).strip()
                     if not note:
@@ -96,7 +103,7 @@ def docs_of(folder):
                 name = m.group(2)
                 if pending:
                     out[name] = "\n".join(pending).strip()
-                if m.group(1) in ("enum", "suberror") and line.rstrip().endswith("{"):
+                if m.group(1) in ("enum", "suberror", "trait") and line.rstrip().endswith("{"):
                     owner = name
                 elif m.group(1) == "struct" and line.rstrip().endswith("{") and "pub(all)" in line:
                     owner = name
@@ -118,7 +125,7 @@ def items_of(folder):
             else:
                 block["variants"].append(line.strip())
             continue
-        m = re.match(r"pub(\((?:all|open)\))?\s+(enum|struct|suberror)\s+(\w+)", line)
+        m = re.match(r"pub(\((?:all|open)\))?\s+(enum|struct|suberror|trait)\s+(\w+)", line)
         if m:
             block = {
                 "kind": m.group(2),
@@ -131,17 +138,17 @@ def items_of(folder):
                 items.append(block)
                 block = None
             continue
-        m = re.match(r"pub fn (\w+)::(\w+)", line)
+        m = re.match(r"pub fn(?:\[[^\]]+\])?\s+(\w+)::(\w+)", line)
         if m:
             items.append(
                 {"kind": "method", "name": m.group(1) + "::" + m.group(2), "sig": line, "owner": m.group(1)}
             )
             continue
-        m = re.match(r"pub fn (\w+)", line)
+        m = re.match(r"pub fn(?:\[[^\]]+\])?\s+(\w+)", line)
         if m:
             items.append({"kind": "fn", "name": m.group(1), "sig": line})
             continue
-        m = re.match(r"pub impl (\w+) for (\w+)", line)
+        m = re.match(r"pub impl ([@.\w]+) for (\w+)", line)
         if m:
             items.append({"kind": "impl", "name": m.group(1), "sig": line, "owner": m.group(2)})
             continue
@@ -200,6 +207,7 @@ def render_package(pkg, folder, route, intro):
     docs = docs_of(folder)
     items = items_of(folder)
     types = [i for i in items if i["kind"] in ("enum", "struct", "suberror")]
+    traits = sorted((i for i in items if i["kind"] == "trait"), key=lambda t: t["name"].lower())
     fns = [i for i in items if i["kind"] == "fn"]
     methods, impls = {}, {}
     for i in items:
@@ -212,25 +220,29 @@ def render_package(pkg, folder, route, intro):
     plain = sorted((t for t in types if t["kind"] != "suberror"), key=lambda t: t["name"].lower())
 
     nav, body = [], []
+    body.append(f'<section class="ref-pkg" id="pkg-{pkg}">')
+    body.append(f'<h2><code>{html.escape(route)}</code></h2><p>{inline(intro)}</p>')
 
     def group(key, title, blurb, entries, render_entry):
         if not entries:
             return
-        nav.append(f'<li><a href="#g-{key}">{title}</a><ul class="sub">')
+        gid = f"g-{pkg}-{key}"
+        nav.append(f'<li><a href="#{gid}">{pkg} · {title}</a><ul class="sub">')
         for e in entries:
             nav.append(f'<li><a href="#{anchor(pkg, e["name"])}">{e["name"]}</a></li>')
         nav.append("</ul></li>")
-        body.append(f'<section class="ref-group" id="g-{key}">')
-        body.append(f'<h2>{title} <span class="count">{len(entries)}</span></h2>')
+        body.append(f'<section class="ref-group" id="{gid}">')
+        body.append(f'<h3>{title} <span class="count">{len(entries)}</span></h3>')
         body.append(f"<p>{blurb}</p>")
         for e in entries:
             body.append(render_entry(e))
+        body.append("</section>")
 
     def render_fn(e):
         out = [f'<div class="type-card" id="{anchor(pkg, e["name"])}">']
         out.append(
-            f'<h3><span class="kind">fn</span>{e["name"]}'
-            f'<a class="anchor-link" href="#{anchor(pkg, e["name"])}">#</a></h3>'
+            f'<h4><span class="kind">fn</span>{e["name"]}'
+            f'<a class="anchor-link" href="#{anchor(pkg, e["name"])}">#</a></h4>'
         )
         out.append(sig(e["sig"]))
         out.append(prose(docs.get(e["name"], "")))
@@ -241,15 +253,15 @@ def render_package(pkg, folder, route, intro):
         name = t["name"]
         out = [f'<div class="type-card" id="{anchor(pkg, name)}">']
         out.append(
-            f'<h3><span class="kind">{t["kind"]}</span>{name}'
-            f'<a class="anchor-link" href="#{anchor(pkg, name)}">#</a></h3>'
+            f'<h4><span class="kind">{t["kind"]}</span>{name}'
+            f'<a class="anchor-link" href="#{anchor(pkg, name)}">#</a></h4>'
         )
         out.append(prose(docs.get(name, "")))
         out.append(sig(t["sig"] + (" {" if t["variants"] else "")))
         if t["variants"] and (t["kind"] != "struct" or t["all"]):
             out.append('<ul class="variants">')
             for v in t["variants"]:
-                vname = re.match(r"([A-Za-z_]\w*)", v)
+                vname = re.match(r"(?:fn\s+)?([A-Za-z_]\w*)", v)
                 note = docs.get(f'{name}.{vname.group(1)}', "") if vname else ""
                 out.append(
                     f"<li>{html.escape(v)}"
@@ -276,18 +288,15 @@ def render_package(pkg, folder, route, intro):
         return "".join(out)
 
     group("functions", "Functions", "Values that are not tied to a type.", fns, render_fn)
-    group("errors", "Errors", "One error type, raised by every parser.", errors, render_type)
-    group("types", "Types", "The values the package works with.", plain, render_type)
+    group("traits", "Traits", "Open extension contracts.", traits, render_type)
+    group("errors", "Errors", "Error types raised by this package.", errors, render_type)
+    group("types", "Types", "Types and methods exported by this package.", plain, render_type)
+    body.append("</section>")
     return nav, body
 
 
 def check_coverage(pkg, folder, body):
-    """Every public item of the interface file has to reach the page.
-
-    Trait wiring (`equal`, `hash` and the like) is summarised as `Implements ...` on the
-    owning type, so those method names are allowed to be absent; everything else, generic
-    functions included, must have an anchor of its own.
-    """
+    """Every public item of the interface file has to reach the page."""
     missing = []
     for item in items_of(folder):
         if item["kind"] == "impl":
@@ -296,7 +305,7 @@ def check_coverage(pkg, folder, body):
         if BOILERPLATE.search("::" + name.split("::")[-1] + "("):
             continue
         if f'id="{anchor(pkg, name)}"' not in body:
-            missing.append(name)
+            missing.append(f"{pkg}:{name}")
     if missing:
         raise SystemExit("the reference is missing: " + ", ".join(missing))
     return len([i for i in items_of(folder) if i["kind"] != "impl"])
@@ -313,10 +322,10 @@ def render():
     page = page.replace("<!-- body -->", "\n".join(body))
     covered = 0
     for pkg, folder, route, intro in PACKAGES:
-        covered = check_coverage(pkg, folder, page)
+        covered += check_coverage(pkg, folder, page)
     (ROOT / "docs" / "api.html").write_text(page, encoding="utf-8", newline="\n")
     return covered
 
 
 covered = render()
-print(f"wrote docs/api.html: {covered} public items, every one on the page")
+print(f"wrote docs/api.html: {covered} public items across {len(PACKAGES)} packages")

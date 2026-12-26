@@ -31,6 +31,7 @@ pub(all) enum TildeBump {
 ///
 /// The spec only orders prereleases against each other; it says nothing about how a
 /// range should treat them, so every ecosystem settled on its own convention.
+#derive(Compare, Hash)
 pub(all) enum PrereleasePolicy {
   /// The npm and Cargo convention: a prerelease can only satisfy a set when some
   /// comparator carries a prerelease with the same `major.minor.patch`.
@@ -45,7 +46,49 @@ pub(all) enum PrereleasePolicy {
 }
 
 ///|
-/// Range grammar settings.
+/// Ecosystem grammar family attached to a `Syntax`.
+pub enum Dialect {
+  Standard
+  Maven
+  Pep440
+  GoMod
+  Custom(String, &VersionDialect)
+}
+
+///|
+pub fn Dialect::semver() -> Dialect {
+  Standard
+}
+
+///|
+pub extend Dialect with Show::{to_string, output}
+
+///|
+pub impl Show for Dialect with fn to_string(self) {
+  match self {
+    Standard => "semver"
+    Maven => "maven"
+    Pep440 => "pep440"
+    GoMod => "go_mod"
+    Custom(n, _) => "custom(\{n})"
+  }
+}
+
+///|
+pub extend Dialect with Eq::{equal, not_equal}
+
+///|
+pub impl Eq for Dialect with fn equal(self, other) {
+  match (self, other) {
+    (Standard, Standard) | (Maven, Maven) | (Pep440, Pep440) | (GoMod, GoMod) =>
+      true
+    (Custom(a, _), Custom(b, _)) => a == b
+    _ => false
+  }
+}
+
+///|
+/// Range grammar and dialect settings.
 ///
 /// A version has one spelling in SemVer 2.0.0, but ranges are not in the spec, and
 /// different ecosystems settled on different rules. Their differences are settings
@@ -84,6 +127,7 @@ pub(all) struct Syntax {
   allow_xrange : Bool
   allow_empty : Bool
   prerelease_policy : PrereleasePolicy
+  dialect : Dialect
 }
 
 ///|
@@ -109,6 +153,7 @@ pub fn Syntax::strict() -> Syntax {
     allow_xrange: false,
     allow_empty: false,
     prerelease_policy: SameTuple,
+    dialect: Standard,
   }
 }
 
@@ -117,21 +162,17 @@ pub fn Syntax::strict() -> Syntax {
 /// ranges, `1.x` shorthand, a `v` prefix, and the empty string for "any".
 pub fn Syntax::npm() -> Syntax {
   {
+    ..Syntax::strict(),
     allow_v_prefix: true,
     allow_equals_prefix: true,
-    allow_build_metadata: true,
     trim: true,
-    default_op: Exact,
-    tilde_bump: Patch,
     allow_caret: true,
     allow_tilde: true,
     allow_tilde_arrow: true,
-    allow_ne: false,
     allow_or: true,
     allow_hyphen_range: true,
     allow_xrange: true,
     allow_empty: true,
-    prerelease_policy: SameTuple,
   }
 }
 
@@ -140,21 +181,13 @@ pub fn Syntax::npm() -> Syntax {
 /// space for conjunctions and `*` / `1.*` wildcards; no `||`, no hyphen ranges, no `v`.
 pub fn Syntax::cargo() -> Syntax {
   {
-    allow_v_prefix: false,
+    ..Syntax::strict(),
     allow_equals_prefix: true,
-    allow_build_metadata: true,
     trim: true,
     default_op: Caret,
-    tilde_bump: Patch,
     allow_caret: true,
     allow_tilde: true,
-    allow_tilde_arrow: false,
-    allow_ne: false,
-    allow_or: false,
-    allow_hyphen_range: false,
     allow_xrange: true,
-    allow_empty: false,
-    prerelease_policy: SameTuple,
   }
 }
 
@@ -163,98 +196,62 @@ pub fn Syntax::cargo() -> Syntax {
 /// and `!=` is allowed; no bare `~`, no `^`, `||`, hyphen ranges or shorthand.
 pub fn Syntax::ruby() -> Syntax {
   {
-    allow_v_prefix: false,
+    ..Syntax::strict(),
     allow_equals_prefix: true,
-    allow_build_metadata: true,
     trim: true,
-    default_op: Exact,
     tilde_bump: LastSpecified,
-    allow_caret: false,
-    allow_tilde: false,
     allow_tilde_arrow: true,
     allow_ne: true,
-    allow_or: false,
-    allow_hyphen_range: false,
-    allow_xrange: false,
-    allow_empty: false,
-    prerelease_policy: SameTuple,
   }
 }
 
 ///|
-/// The default grammar is npm's.
-pub extend Syntax with Default::{default}
-
-///|
-pub impl Default for Syntax with fn default() -> Syntax {
-  Syntax::npm()
-}
-
-///|
-pub extend Syntax with Show::{to_string, output}
-
-///|
-pub impl Show for Syntax with fn to_string(self : Syntax) -> String {
-  let sb = StringBuilder()
-  sb.write_string("Syntax{")
-  sb.write_string("default_op=")
-  sb.write_string(
-    match self.default_op {
-      Exact => "exact"
-      Caret => "caret"
-      Tilde => "tilde"
-    },
-  )
-  sb.write_string(", tilde_bump=")
-  sb.write_string(
-    match self.tilde_bump {
-      Patch => "patch"
-      LastSpecified => "last-specified"
-    },
-  )
-  sb.write_string(", or=")
-  sb.write_string(self.allow_or.to_string())
-  sb.write_string(", hyphen=")
-  sb.write_string(self.allow_hyphen_range.to_string())
-  sb.write_string(", xrange=")
-  sb.write_string(self.allow_xrange.to_string())
-  sb.write_string(", prerelease=")
-  sb.write_string(
-    match self.prerelease_policy {
-      SameTuple => "same-tuple"
-      Always => "always"
-      Never => "never"
-    },
-  )
-  sb.write_string("}")
-  sb.to_string()
-}
-
-///|
-/// Look up a preset by name, for the CLI and config files.
-pub fn Syntax::from_name(name : String) -> Syntax? {
-  match name {
-    "npm" => Some(Syntax::npm())
-    "cargo" => Some(Syntax::cargo())
-    "ruby" => Some(Syntax::ruby())
-    "strict" | "semver" => Some(Syntax::strict())
-    _ => None
+/// Build a `Syntax` backed by a user-defined `VersionDialect`.
+pub fn Syntax::custom(
+  dialect : &VersionDialect,
+  name~ : String = "custom",
+) -> Syntax {
+  {
+    ..Syntax::npm(),
+    prerelease_policy: Always,
+    dialect: Custom(name, dialect),
   }
 }
 
 ///|
-/// The preset name for this syntax, or `None` for a custom mix.
-pub fn Syntax::name(self : Syntax) -> String? {
-  if self == Syntax::npm() {
-    Some("npm")
-  } else if self == Syntax::cargo() {
-    Some("cargo")
-  } else if self == Syntax::ruby() {
-    Some("ruby")
-  } else if self == Syntax::strict() {
-    Some("strict")
-  } else {
-    None
+/// Apache Maven dialect: `[1.0,2.0)`/`(,1.0]`/`[1.0]` bracket ranges and qualifier ordering.
+pub fn Syntax::maven() -> Syntax {
+  {
+    ..Syntax::strict(),
+    trim: true,
+    allow_or: true,
+    prerelease_policy: Always,
+    dialect: Maven,
+  }
+}
+
+///|
+/// Python PEP 440 dialect: `N!` epochs, `~=`, `===`, `.devN`/`aN`/`bN`/`rcN`/`.postN`.
+pub fn Syntax::pep440() -> Syntax {
+  {
+    ..Syntax::strict(),
+    allow_v_prefix: true,
+    trim: true,
+    allow_ne: true,
+    prerelease_policy: Always,
+    dialect: Pep440,
+  }
+}
+
+///|
+/// Go Modules dialect: mandatory lowercase `v` prefix, `+incompatible` and pseudo-versions.
+pub fn Syntax::go_mod() -> Syntax {
+  {
+    ..Syntax::strict(),
+    allow_v_prefix: true,
+    trim: true,
+    prerelease_policy: Always,
+    dialect: GoMod,
   }
 }
 
@@ -277,14 +274,15 @@ pub impl Eq for Syntax with fn equal(self : Syntax, other : Syntax) -> Bool {
   self.allow_hyphen_range == other.allow_hyphen_range &&
   self.allow_xrange == other.allow_xrange &&
   self.allow_empty == other.allow_empty &&
-  self.prerelease_policy == other.prerelease_policy
+  self.prerelease_policy == other.prerelease_policy &&
+  self.dialect == other.dialect
 }
 
 ///|
 pub extend DefaultOp with Eq::{equal, not_equal}
 
 ///|
-pub impl Eq for DefaultOp with fn equal(self : DefaultOp, other : DefaultOp) -> Bool {
+pub impl Eq for DefaultOp with fn equal(self, other) {
   match (self, other) {
     (Exact, Exact) | (Caret, Caret) | (Tilde, Tilde) => true
     _ => false
@@ -295,7 +293,7 @@ pub impl Eq for DefaultOp with fn equal(self : DefaultOp, other : DefaultOp) -> 
 pub extend TildeBump with Eq::{equal, not_equal}
 
 ///|
-pub impl Eq for TildeBump with fn equal(self : TildeBump, other : TildeBump) -> Bool {
+pub impl Eq for TildeBump with fn equal(self, other) {
   match (self, other) {
     (Patch, Patch) | (LastSpecified, LastSpecified) => true
     _ => false
@@ -306,9 +304,7 @@ pub impl Eq for TildeBump with fn equal(self : TildeBump, other : TildeBump) -> 
 pub extend PrereleasePolicy with @debug.Debug::{to_repr}
 
 ///|
-pub impl @debug.Debug for PrereleasePolicy with fn to_repr(
-  self : PrereleasePolicy,
-) -> @debug.Repr {
+pub impl @debug.Debug for PrereleasePolicy with fn to_repr(self) {
   @debug.Repr(
     match self {
       SameTuple => "SameTuple"
@@ -322,10 +318,7 @@ pub impl @debug.Debug for PrereleasePolicy with fn to_repr(
 pub extend PrereleasePolicy with Eq::{equal, not_equal}
 
 ///|
-pub impl Eq for PrereleasePolicy with fn equal(
-  self : PrereleasePolicy,
-  other : PrereleasePolicy,
-) -> Bool {
+pub impl Eq for PrereleasePolicy with fn equal(self, other) {
   match (self, other) {
     (SameTuple, SameTuple) | (Always, Always) | (Never, Never) => true
     _ => false

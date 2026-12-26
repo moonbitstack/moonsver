@@ -1,6 +1,6 @@
 ---
 name: moonsver
-description: "Parse, compare and bump semantic versions, and test version ranges, in MoonBit with moonbitstack/moonsver: SemVer 2.0.0 precedence, the npm, Cargo, Ruby and strict range grammars, prerelease matching. Use when code reads a version string, checks a dependency constraint, picks the newest release that fits, sorts releases or computes the next version."
+description: "Parse, compare and bump SemVer 2.0.0 versions, evaluate half-open interval algebra, parse Maven/PEP 440/Go/custom dialects, enforce API bump guards, and run Sans-I/O PubGrub CDCL dependency solving in MoonBit with moonbitstack/moonsver."
 ---
 
 # moonsver
@@ -13,55 +13,67 @@ moon add moonbitstack/moonsver
 // moon.pkg
 import {
   "moonbitstack/moonsver",
+  "moonbitstack/moonsver/solve",
 }
 ```
 
-Everything that reads text raises `@moonsver.Refused`, which says what was wrong and where (`at()`, `message()`).
+Parsing and bump-guard failures raise `@moonsver.Refused` (`at()`, `message()`); dependency resolution raises `@solve.SolverError` (`Unsatisfiable(DerivationTree)`, `Exceeded`, `Cancelled`, `ProviderFailed`).
 
-## Does a version fit a constraint
+## Parse, compare and bump
 
 ```moonbit
-fn fits(version : String, constraint : String) -> Bool raise @moonsver.Refused {
-  @moonsver.satisfies(version, constraint)
+fn fits_and_bump(version : String, constraint : String) -> (Bool, String) raise @moonsver.Refused {
+  let v = @moonsver.Version::parse(version)
+  let ok = @moonsver.Range::parse(constraint).satisfies(v)
+  (ok, v.inc(@moonsver.Minor).to_string())
 }
 ```
 
-The grammar is npm's unless told otherwise. A Cargo or Ruby constraint is read with its own rules:
+## Interval algebra and simplification
 
 ```moonbit
-fn fits_cargo(version : String, constraint : String) -> Bool raise @moonsver.Refused {
-  @moonsver.satisfies(version, constraint, syntax=@moonsver.Syntax::cargo())
+fn combine_ranges(a : String, b : String) -> String raise @moonsver.Refused {
+  let ra = @moonsver.Range::parse(a)
+  let rb = @moonsver.Range::parse(b)
+  (ra & rb).simplify().format_short()
 }
 ```
 
-## The newest release that fits
+## Ecosystem dialects and custom `VersionDialect`
+
+Built-in presets: `Syntax::npm()`, `Syntax::cargo()`, `Syntax::ruby()`, `Syntax::strict()`, `Syntax::maven()`, `Syntax::pep440()`, `Syntax::go_mod()`. Use `Syntax::resolve(base=..., ...)` for `@moonknob.Merge` overrides, or `Syntax::custom(&my_dialect)` for custom `VersionDialect` implementations.
 
 ```moonbit
-fn newest(constraint : String, released : Array[String]) -> String? raise @moonsver.Refused {
-  let range = @moonsver.Range::parse(constraint)
-  let versions = []
-  for text in released {
-    versions.push(@moonsver.Version::parse(text))
-  }
-  range.max_satisfying(versions).map(v => v.to_string())
+fn check_ecosystem() -> Bool raise @moonsver.Refused {
+  @moonsver.satisfies("1.5", "[1.0,2.0)", syntax=@moonsver.Syntax::maven()) &&
+  @moonsver.satisfies("1.4.9", "~=1.4.2", syntax=@moonsver.Syntax::pep440()) &&
+  @moonsver.satisfies("v1.5.0", "v1.2.0", syntax=@moonsver.Syntax::go_mod())
 }
 ```
 
-Parse the range once and ask it many times; `satisfying` gives every match, sorted.
-
-## The next version
+## API compatibility bump guard
 
 ```moonbit
-fn next(version : String, kind : String) -> String raise @moonsver.Refused {
-  let release = @moonsver.Release::parse(kind) // major, minor, patch, premajor, preminor, prepatch, prerelease, stable
-  @moonsver.Version::parse(version).inc(release).to_string()
+fn guard_release(cur : String, next : String) -> Unit raise @moonsver.Refused {
+  let c = @moonsver.Version::parse(cur)
+  let p = @moonsver.Version::parse(next)
+  @moonsver.verify_bump_guard(c, p, [@moonsver.RemovedSymbol])
 }
 ```
 
-## Things that catch people out
+## PubGrub CDCL dependency solving (`@solve`)
 
-- A bare version means different things: exact under npm and Ruby, a caret under Cargo. `1.2.3` takes `1.9.0` only with `Syntax::cargo()`.
-- Prereleases stay out of a range unless a comparator in the same set names a prerelease of the same `major.minor.patch`: `>=1.0.0` does not take `1.1.0-beta`. That is npm's and Cargo's rule; `Syntax` has a `prerelease_policy` of `Always` or `Never` for the others.
-- Build metadata takes no part in precedence. `precedence_cmp` calls `1.0.0+a` and `1.0.0+b` equal, `==` does not, and `compare` breaks the tie, so sort with `compare` when the order must be total.
-- The three numbers are `BigInt`: `major()` returns one, and `18446744073709551616.0.0` parses.
-- `Release::parse` raises for a name it does not know.
+```moonbit
+fn solve_deps() -> Map[String, @moonsver.Version] raise {
+  let prov = @solve.OfflineDependencyProvider::new()
+  prov.add_str("app", "1.0.0", Map([("lib", "^1.0.0")]))
+  prov.add_str("lib", "1.0.0", Map([]))
+  prov.add_str("lib", "1.3.0", Map([]))
+  let rv = @moonsver.version(1, 0, 0)
+  let sol = @solve.resolve(prov, "app", rv, strategy=Highest)
+  @solve.verify_solution(prov, "app", rv, sol)
+  sol
+}
+```
+
+Use `strategy=Minimal` for Go MVS minimal fixed-point selection, `LockedProvider::new(inner, locked, upgrade_targets=[...])` for minimal lock-file perturbation, and `verify_unsat_tree(tree)` to independently validate any `Unsatisfiable(tree)` conflict certificate.

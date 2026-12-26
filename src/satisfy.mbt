@@ -23,8 +23,6 @@ fn comparator_set_satisfies(
     match policy {
       Never => return false
       SameTuple => {
-        // npm and Cargo: at least one comparator must carry a prerelease
-        // whose major.minor.patch matches the version under test.
         let mut anchored = false
         for c in set.comparators {
           if c.version.is_prerelease() && c.version.same_core(v) {
@@ -131,4 +129,148 @@ pub fn satisfies(
   syntax~ : Syntax = Syntax::npm(),
 ) -> Bool raise Refused {
   Range::parse(range, syntax~).satisfies(Version::parse(version, syntax~))
+}
+
+///|
+/// Range boolean algebra and set-relation methods over normalized intervals.
+pub fn Range::union(self : Range, other : Range) -> Range {
+  Range::of_intervals(
+    self.to_intervals() | other.to_intervals(),
+    policy=self.policy,
+  )
+}
+
+///|
+pub fn Range::intersect(self : Range, other : Range) -> Range {
+  Range::of_intervals(
+    self.to_intervals() & other.to_intervals(),
+    policy=self.policy,
+  )
+}
+
+///|
+pub fn Range::complement(self : Range) -> Range {
+  Range::of_intervals(self.to_intervals().complement(), policy=self.policy)
+}
+
+///|
+pub fn Range::difference(self : Range, other : Range) -> Range {
+  Range::of_intervals(
+    self.to_intervals() - other.to_intervals(),
+    policy=self.policy,
+  )
+}
+
+///|
+pub fn Range::is_empty(self : Range) -> Bool {
+  self.to_intervals().is_empty()
+}
+
+///|
+pub fn Range::is_disjoint(self : Range, other : Range) -> Bool {
+  self.to_intervals().is_disjoint(other.to_intervals())
+}
+
+///|
+pub fn Range::is_subset(self : Range, other : Range) -> Bool {
+  self.to_intervals().is_subset(other.to_intervals())
+}
+
+///|
+pub fn Range::overlaps(self : Range, other : Range) -> Bool {
+  self.to_intervals().overlaps(other.to_intervals())
+}
+
+///|
+pub impl BitOr for Range with fn lor(self, other) {
+  self.union(other)
+}
+
+///|
+pub impl BitAnd for Range with fn land(self, other) {
+  self.intersect(other)
+}
+
+///|
+pub impl Sub for Range with fn sub(self, other) {
+  self.difference(other)
+}
+
+///|
+fn format_maven_range(r : Range) -> String {
+  let iv = r.to_intervals()
+  if iv.is_empty() {
+    return "(0.0.0,0.0.0)"
+  }
+  iv
+  .spans()
+  .map(fn(sp) {
+    if sp.lo is Included(a) && sp.hi is Included(b) && a.precedence_cmp(b) == 0 {
+      "[\{a}]"
+    } else {
+      let l = match sp.lo {
+        Unbounded => "("
+        Included(v) => "[\{v}"
+        Excluded(v) => "(\{v}"
+      }
+      let u = match sp.hi {
+        Unbounded => ")"
+        Included(v) => "\{v}]"
+        Excluded(v) => "\{v})"
+      }
+      "\{l},\{u}"
+    }
+  })
+  .join(",")
+}
+
+///|
+/// Synthesize the shortest valid range text (`^`, `~`, hyphen or exact) under `syntax`.
+pub fn Range::format_short(
+  self : Range,
+  syntax~ : Syntax = Syntax::npm(),
+) -> String {
+  let simp = self.simplify(syntax~)
+  simp.sets
+  .map(fn(set) {
+    let cs = set.comparators
+    if cs.is_empty() {
+      "*"
+    } else if cs.length() == 1 && cs[0].op == Op::Eq {
+      if syntax.default_op == Exact {
+        cs[0].version.to_string()
+      } else {
+        "=\{cs[0].version}"
+      }
+    } else if cs.length() == 2 && cs[0].op == Op::Ge && cs[1].op == Op::Lt {
+      let (lo, hi) = (cs[0].version, cs[1].version)
+      let c_hi = if lo.major.compare_int(0) > 0 {
+        mk(lo.major + one(), zero(), zero())
+      } else if lo.minor.compare_int(0) > 0 {
+        mk(zero(), lo.minor + one(), zero())
+      } else {
+        mk(zero(), zero(), lo.patch + one())
+      }
+      if syntax.allow_caret && hi.precedence_cmp(c_hi) == 0 {
+        if syntax.default_op == Caret {
+          lo.to_string()
+        } else {
+          "^\{lo}"
+        }
+      } else if syntax.allow_tilde &&
+        hi.precedence_cmp(mk(lo.major, lo.minor + one(), zero())) == 0 {
+        "~\{lo}"
+      } else {
+        set.to_string()
+      }
+    } else if syntax.allow_hyphen_range &&
+      cs.length() == 2 &&
+      cs[0].op == Op::Ge &&
+      cs[1].op == Op::Le {
+      "\{cs[0].version} - \{cs[1].version}"
+    } else {
+      set.to_string()
+    }
+  })
+  .join(" || ")
 }

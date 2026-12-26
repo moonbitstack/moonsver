@@ -1,0 +1,159 @@
+// Generated file, DON'T EDIT IT
+package "moonbitstack/moonsver/solve"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "moonbitstack/moonknob",
+  "moonbitstack/moonsver",
+}
+
+// Values
+pub fn resolve(&DependencyProvider, String, @moonsver.Version, strategy? : ResolutionStrategy, limits? : SolverLimits) -> Map[String, @moonsver.Version] raise SolverError
+
+pub fn verify_solution(&DependencyProvider, String, @moonsver.Version, Map[String, @moonsver.Version]) -> Unit raise SolverError
+
+pub fn verify_unsat_tree(DerivationTree, root? : String, root_version? : @moonsver.Version) -> Unit raise SolverError
+
+// Errors
+pub(all) suberror SolverError {
+  Unsatisfiable(DerivationTree)
+  Exceeded(String)
+  Cancelled(String)
+  ProviderFailed(String)
+}
+pub fn SolverError::output(Self, &Logger) -> Unit
+pub fn SolverError::to_repr(Self) -> @debug.Repr
+pub fn SolverError::to_string(Self) -> String
+pub impl Show for SolverError
+pub impl @debug.Debug for SolverError
+
+// Types and methods
+pub struct BilingualFormatter {
+  lang : String
+}
+pub fn BilingualFormatter::new(lang? : String) -> Self
+pub impl ConflictFormatter for BilingualFormatter
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DerivationTree {
+  External(IncompatCause, Map[String, Term])
+  Derived(DerivedNode)
+}
+pub fn DerivationTree::format_with(Self, &ConflictFormatter) -> String
+pub fn DerivationTree::from_incompatibility(Incompatibility) -> Self
+pub fn DerivationTree::output(Self, &Logger) -> Unit
+pub fn DerivationTree::terms(Self) -> Map[String, Term]
+pub fn DerivationTree::to_json(Self) -> @json.Json
+pub fn DerivationTree::to_string(Self) -> String
+pub impl Show for DerivationTree
+pub impl @json.ToJson for DerivationTree
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DerivedNode {
+  terms : Map[String, Term]
+  cause1 : DerivationTree
+  cause2 : DerivationTree
+  shared_id : Int32?
+}
+
+pub struct EnglishFormatter {
+}
+pub fn EnglishFormatter::new() -> Self
+pub impl ConflictFormatter for EnglishFormatter
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IncompatCause {
+  Root(String, @moonsver.Version)
+  NoVersions(String, @moonsver.IntervalSet)
+  Dep(String, @moonsver.IntervalSet, String, @moonsver.IntervalSet)
+  Custom(String, @moonsver.IntervalSet, String)
+  Derived(Incompatibility, Incompatibility)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Incompatibility {
+  terms : Map[String, Term]
+  cause : IncompatCause
+}
+pub fn Incompatibility::from_custom(String, @moonsver.IntervalSet, String) -> Self
+pub fn Incompatibility::from_dependency(String, @moonsver.IntervalSet, String, @moonsver.IntervalSet) -> Self
+pub fn Incompatibility::from_derived(Map[String, Term], Self, Self) -> Self
+pub fn Incompatibility::from_no_versions(String, @moonsver.IntervalSet) -> Self
+pub fn Incompatibility::from_root(String, @moonsver.Version) -> Self
+
+pub struct LockedProvider {
+  inner : &DependencyProvider
+  locked : Map[String, @moonsver.Version]
+  upgrade : Map[String, Bool]
+}
+pub fn LockedProvider::new(&DependencyProvider, Map[String, @moonsver.Version], upgrade_targets? : ArrayView[String]) -> Self
+pub impl DependencyProvider for LockedProvider
+
+pub struct OfflineDependencyProvider {
+  packages : Map[String, Map[@moonsver.Version, Map[String, @moonsver.Range]]]
+}
+pub fn OfflineDependencyProvider::add(Self, String, @moonsver.Version, Map[String, @moonsver.Range]) -> Unit
+pub fn OfflineDependencyProvider::add_str(Self, String, String, Map[String, String], syntax? : @moonsver.Syntax) -> Unit raise @moonsver.Refused
+pub fn OfflineDependencyProvider::new() -> Self
+pub impl DependencyProvider for OfflineDependencyProvider
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum ResolutionStrategy {
+  Highest
+  Minimal
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SolverLimits {
+  max_steps : Int32
+  max_clauses : Int32
+}
+pub fn SolverLimits::default() -> Self
+#callsite(autofill(loc))
+pub fn SolverLimits::resolve(base? : Self, max_steps? : Int32, max_clauses? : Int32, wins? : @moonknob.Wins, clash? : @moonknob.OnClash[Self], loc~ : SourceLoc) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Term {
+  Positive(@moonsver.IntervalSet)
+  Negative(@moonsver.IntervalSet)
+}
+pub fn Term::any() -> Self
+pub fn Term::contains(Self, @moonsver.Version) -> Bool
+pub fn Term::difference(Self, Self) -> Self
+pub fn Term::empty() -> Self
+pub fn Term::intersect(Self, Self) -> Self
+pub fn Term::is_disjoint_from(Self, Self) -> Bool
+pub fn Term::is_empty(Self) -> Bool
+pub fn Term::is_positive(Self) -> Bool
+pub fn Term::is_subset_of(Self, Self) -> Bool
+pub fn Term::is_universal(Self) -> Bool
+pub fn Term::negate(Self) -> Self
+pub fn Term::output(Self, &Logger) -> Unit
+pub fn Term::to_string(Self) -> String
+pub fn Term::union(Self, Self) -> Self
+pub impl Show for Term
+
+pub struct TreeFormatter {
+}
+pub fn TreeFormatter::new() -> Self
+pub impl ConflictFormatter for TreeFormatter
+
+// Type aliases
+
+// Traits
+#must_implement_one(format_tree, format_external)
+pub(open) trait ConflictFormatter {
+  fn format_tree(Self, DerivationTree) -> String = _
+  fn format_external(Self, IncompatCause, Map[String, Term]) -> String = _
+  fn format_derived(Self, String, String, Map[String, Term], Int32?) -> String = _
+}
+
+#must_implement_one(list_versions, choose_version)
+pub(open) trait DependencyProvider {
+  fn prioritize(Self, String, @moonsver.IntervalSet) -> Int32 = _
+  fn list_versions(Self, String) -> Array[@moonsver.Version] raise SolverError = _
+  fn choose_version(Self, String, @moonsver.IntervalSet, ResolutionStrategy) -> @moonsver.Version? raise SolverError = _
+  fn get_dependencies(Self, String, @moonsver.Version) -> Map[String, @moonsver.Range] raise SolverError
+  fn should_cancel(Self) -> Bool = _
+}

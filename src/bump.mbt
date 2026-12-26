@@ -28,19 +28,15 @@ fn with_pre(v : Version, pre : Array[Identifier]) -> Version {
 }
 
 ///|
-/// Bump the last numeric prerelease identifier, appending `0` if there is none.
 fn bump_prerelease(v : Version) -> Version {
   let pre = v.pre.copy()
   let mut i = pre.length() - 1
   let mut bumped = false
   while i >= 0 {
-    match pre[i] {
-      Num(n) => {
-        pre[i] = Num(n + one())
-        bumped = true
-        break
-      }
-      Alpha(_) => ()
+    if pre[i] is Num(n) {
+      pre[i] = Num(n + one())
+      bumped = true
+      break
     }
     i = i - 1
   }
@@ -72,14 +68,16 @@ pub fn Version::inc(self : Version, release : Release) -> Version {
       }
       mk(self.major, minor, zero())
     }
-    Patch => {
-      let patch = if self.pre.is_empty() {
-        self.patch + one()
-      } else {
-        self.patch
-      }
-      mk(self.major, self.minor, patch)
-    }
+    Patch =>
+      mk(
+        self.major,
+        self.minor,
+        if self.pre.is_empty() {
+          self.patch + one()
+        } else {
+          self.patch
+        },
+      )
     PreMajor =>
       with_pre(mk(self.major + one(), zero(), zero()), [Identifier::numeric(0)])
     PreMinor =>
@@ -141,4 +139,179 @@ pub impl Show for Release with fn to_string(self : Release) -> String {
     Prerelease => "prerelease"
     Stable => "stable"
   }
+}
+
+///|
+fn wild_info(
+  p : Partial,
+) -> (Int32, @bigint.BigInt, @bigint.BigInt, @bigint.BigInt) {
+  let wl = if p.major is None {
+    1
+  } else if p.minor is None {
+    2
+  } else if p.patch is None {
+    3
+  } else {
+    4
+  }
+  (
+    wl,
+    p.major.unwrap_or(zero()),
+    p.minor.unwrap_or(zero()),
+    p.patch.unwrap_or(zero()),
+  )
+}
+
+///|
+fn partial_low(p : Partial) -> Version {
+  {
+    major: p.major.unwrap_or(zero()),
+    minor: p.minor.unwrap_or(zero()),
+    patch: p.patch.unwrap_or(zero()),
+    pre: p.pre.copy(),
+    build: [],
+  }
+}
+
+///|
+fn next_wild(
+  wl : Int32,
+  major : @bigint.BigInt,
+  minor : @bigint.BigInt,
+) -> Version {
+  if wl == 2 {
+    mk(major + one(), zero(), zero())
+  } else {
+    mk(major, minor + one(), zero())
+  }
+}
+
+///|
+/// Desugar a parsed operator and partial version into canonical comparators.
+fn desugar(
+  op : TokenOp,
+  p : Partial,
+  syn : Syntax,
+  pos : Int32,
+) -> Array[Comparator] raise Refused {
+  let (wl, major, minor, patch) = wild_info(p)
+  let eff = match op {
+    TNone =>
+      if p.wild {
+        TEq
+      } else {
+        match syn.default_op {
+          Exact => TEq
+          Caret => TCaret
+          Tilde => TTilde
+        }
+      }
+    x => x
+  }
+  if wl == 1 {
+    return if eff is (TGt | TLt) {
+      [cmp(Op::Lt, mk(zero(), zero(), zero()))]
+    } else {
+      []
+    }
+  }
+  match eff {
+    TNe =>
+      if wl != 4 {
+        fail(UnsupportedSyntax, "'!=' needs a complete version", pos)
+      } else {
+        [cmp(Op::Ne, partial_low(p))]
+      }
+    TEq =>
+      if wl == 4 {
+        [cmp(Op::Eq, partial_low(p))]
+      } else if !syn.allow_xrange {
+        fail(
+          UnsupportedSyntax,
+          "this grammar does not allow omitted segments",
+          pos,
+        )
+      } else {
+        [cmp(Op::Ge, partial_low(p)), cmp(Op::Lt, next_wild(wl, major, minor))]
+      }
+    TGt | TGe | TLt | TLe =>
+      if wl == 4 {
+        [
+          cmp(
+            match eff {
+              TGt => Op::Gt
+              TGe => Op::Ge
+              TLt => Op::Lt
+              _ => Op::Le
+            },
+            partial_low(p),
+          ),
+        ]
+      } else if !syn.allow_xrange {
+        fail(
+          UnsupportedSyntax,
+          "this grammar does not allow omitted segments",
+          pos,
+        )
+      } else {
+        let lo_v = if wl == 2 {
+          mk(major, zero(), zero())
+        } else {
+          mk(major, minor, zero())
+        }
+        [
+          cmp(
+            if eff is (TGt | TGe) {
+              Op::Ge
+            } else {
+              Op::Lt
+            },
+            if eff is (TGt | TLe) {
+              next_wild(wl, major, minor)
+            } else {
+              lo_v
+            },
+          ),
+        ]
+      }
+    TCaret => {
+      let hi = if major.compare_int(0) > 0 {
+        mk(major + one(), zero(), zero())
+      } else if wl == 2 {
+        mk(one(), zero(), zero())
+      } else if minor.compare_int(0) > 0 {
+        mk(zero(), minor + one(), zero())
+      } else if wl == 3 {
+        mk(zero(), one(), zero())
+      } else {
+        mk(zero(), zero(), patch + one())
+      }
+      [cmp(Op::Ge, partial_low(p)), cmp(Op::Lt, hi)]
+    }
+    TTilde => {
+      let hi = if syn.tilde_bump == LastSpecified && wl != 4 {
+        mk(major + one(), zero(), zero())
+      } else {
+        next_wild(wl, major, minor)
+      }
+      [cmp(Op::Ge, partial_low(p)), cmp(Op::Lt, hi)]
+    }
+    TNone => []
+  }
+}
+
+///|
+fn hyphen_range(low : Partial, high : Partial) -> Array[Comparator] {
+  let out : Array[Comparator] = []
+  let (lwl, _, _, _) = wild_info(low)
+  let (hwl, hmaj, hmin, _) = wild_info(high)
+  if lwl != 1 {
+    out.push(cmp(Op::Ge, partial_low(low)))
+  }
+  if hwl == 4 {
+    out.push(cmp(Op::Le, partial_low(high)))
+  } else if hwl != 1 {
+    out.push(cmp(Op::Lt, next_wild(hwl, hmaj, hmin)))
+  }
+  out
 }

@@ -1,6 +1,6 @@
 name = "moonbitstack/moonsver"
 
-version = "0.3.0"
+version = "0.4.0"
 
 readme = "README.md"
 
@@ -30,6 +30,17 @@ keywords = [
   "cli",
   "semver2",
   "pep440",
+  "maven",
+  "go-mod",
+  "pubgrub",
+  "mvs",
+  "interval",
+  "dependency-resolver",
+  "cdcl",
 ]
 
 source = "src"
+
+import {
+  "moonbitstack/moonknob@0.5.0",
+}

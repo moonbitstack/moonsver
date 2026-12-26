@@ -1,6 +1,8 @@
 import {
   "moonbitstack/moonsver",
+  "moonbitstack/moonsver/solve",
   "moonbitlang/core/env",
+  "moonbitlang/core/json",
 }
 
 pkgtype(kind: "executable")

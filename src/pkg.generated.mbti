@@ -5,10 +5,15 @@ import {
   "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "moonbitstack/moonknob",
 }
 
 // Values
+pub fn classify_bump(Version, ArrayView[ApiChange], cargo_zero_rule? : Bool) -> Release
+
 pub fn satisfies(String, String, syntax? : Syntax) -> Bool raise Refused
+
+pub fn verify_bump_guard(Version, Version, ArrayView[ApiChange], cargo_zero_rule? : Bool) -> Unit raise Refused
 
 // Errors
 #derive(Eq)
@@ -34,6 +39,31 @@ pub impl Show for Refused
 pub impl @debug.Debug for Refused
 
 // Types and methods
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum ApiChange {
+  RemovedSymbol
+  IncompatibleSig
+  AddedRequiredParam
+  OpenTraitBreaking
+  AddedSymbol
+  AddedOptionalParam
+  PatchOnly
+}
+pub fn ApiChange::is_additive(Self) -> Bool
+pub fn ApiChange::is_breaking(Self) -> Bool
+pub fn ApiChange::output(Self, &Logger) -> Unit
+pub fn ApiChange::parse(String) -> Self raise Refused
+pub fn ApiChange::to_string(Self) -> String
+pub impl Show for ApiChange
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) enum Bound[T] {
+  Unbounded
+  Included(T)
+  Excluded(T)
+}
+
+#derive(Compare, Hash)
 pub(all) struct Comparator {
   op : Op
   version : Version
@@ -47,6 +77,7 @@ pub impl Eq for Comparator
 pub impl Show for Comparator
 pub impl @debug.Debug for Comparator
 
+#derive(Compare, Hash)
 pub(all) struct ComparatorSet {
   comparators : Array[Comparator]
 }
@@ -65,6 +96,21 @@ pub(all) enum DefaultOp {
 pub fn DefaultOp::equal(Self, Self) -> Bool
 pub fn DefaultOp::not_equal(Self, Self) -> Bool
 pub impl Eq for DefaultOp
+
+pub enum Dialect {
+  Standard
+  Maven
+  Pep440
+  GoMod
+  Custom(String, &VersionDialect)
+}
+pub fn Dialect::equal(Self, Self) -> Bool
+pub fn Dialect::not_equal(Self, Self) -> Bool
+pub fn Dialect::output(Self, &Logger) -> Unit
+pub fn Dialect::semver() -> Self
+pub fn Dialect::to_string(Self) -> String
+pub impl Eq for Dialect
+pub impl Show for Dialect
 
 pub(all) enum Identifier {
   Num(@bigint.BigInt)
@@ -93,6 +139,33 @@ pub impl Hash for Identifier
 pub impl Show for Identifier
 pub impl @debug.Debug for Identifier
 
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub struct IntervalSet {
+  spans : Array[Span]
+}
+pub fn IntervalSet::any() -> Self
+pub fn IntervalSet::complement(Self) -> Self
+pub fn IntervalSet::contains(Self, Version) -> Bool
+pub fn IntervalSet::difference(Self, Self) -> Self
+pub fn IntervalSet::empty() -> Self
+pub fn IntervalSet::intersect(Self, Self) -> Self
+pub fn IntervalSet::is_any(Self) -> Bool
+pub fn IntervalSet::is_disjoint(Self, Self) -> Bool
+pub fn IntervalSet::is_empty(Self) -> Bool
+pub fn IntervalSet::is_subset(Self, Self) -> Bool
+pub fn IntervalSet::output(Self, &Logger) -> Unit
+pub fn IntervalSet::overlaps(Self, Self) -> Bool
+pub fn IntervalSet::range(Bound[Version], Bound[Version]) -> Self
+pub fn IntervalSet::singleton(Version) -> Self
+pub fn IntervalSet::spans(Self) -> ArrayView[Span]
+pub fn IntervalSet::to_string(Self) -> String
+pub fn IntervalSet::union(Self, Self) -> Self
+pub impl BitAnd for IntervalSet
+pub impl BitOr for IntervalSet
+pub impl Show for IntervalSet
+pub impl Sub for IntervalSet
+
+#derive(Compare, Hash)
 pub(all) enum Op {
   Eq
   Ne
@@ -110,6 +183,7 @@ pub impl Eq for Op
 pub impl Show for Op
 pub impl @debug.Debug for Op
 
+#derive(Compare, Hash)
 pub(all) enum PrereleasePolicy {
   SameTuple
   Always
@@ -121,29 +195,55 @@ pub fn PrereleasePolicy::to_repr(Self) -> @debug.Repr
 pub impl Eq for PrereleasePolicy
 pub impl @debug.Debug for PrereleasePolicy
 
+#derive(Compare, Hash)
 pub struct Range {
   sets : Array[ComparatorSet]
   policy : PrereleasePolicy
 }
 pub fn Range::any() -> Self
+#alias("_[_]")
+pub fn Range::at(Self, Int32) -> ComparatorSet
+pub fn Range::compare(Self, Self) -> Int32
+pub fn Range::complement(Self) -> Self
+pub fn Range::difference(Self, Self) -> Self
 pub fn Range::equal(Self, Self) -> Bool
+pub fn Range::format_short(Self, syntax? : Syntax) -> String
+pub fn Range::format_with(Self, Syntax) -> String
 pub fn Range::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn Range::ge(Self, Self) -> Bool
+pub fn Range::gt(Self, Self) -> Bool
+pub fn Range::hash(Self) -> Int32
+pub fn Range::hash_combine(Self, Hasher) -> Unit
+pub fn Range::intersect(Self, Self) -> Self
 pub fn Range::is_any(Self) -> Bool
+pub fn Range::is_disjoint(Self, Self) -> Bool
+pub fn Range::is_empty(Self) -> Bool
+pub fn Range::is_subset(Self, Self) -> Bool
+pub fn Range::le(Self, Self) -> Bool
+pub fn Range::lt(Self, Self) -> Bool
 pub fn Range::max_satisfying(Self, Array[Version]) -> Version?
 pub fn Range::min_satisfying(Self, Array[Version]) -> Version?
 pub fn Range::not_equal(Self, Self) -> Bool
+pub fn Range::of_intervals(IntervalSet, policy? : PrereleasePolicy) -> Self
 pub fn Range::output(Self, &Logger) -> Unit
+pub fn Range::overlaps(Self, Self) -> Bool
 pub fn Range::parse(String, syntax? : Syntax) -> Self raise Refused
 pub fn Range::policy(Self) -> PrereleasePolicy
 pub fn Range::satisfies(Self, Version) -> Bool
 pub fn Range::satisfies_with(Self, Version, PrereleasePolicy) -> Bool
 pub fn Range::satisfying(Self, Array[Version]) -> Array[Version]
 pub fn Range::sets(Self) -> ArrayView[ComparatorSet]
+pub fn Range::simplify(Self, syntax? : Syntax) -> Self
+pub fn Range::to_intervals(Self) -> IntervalSet
 pub fn Range::to_json(Self) -> @json.Json
 pub fn Range::to_repr(Self) -> @debug.Repr
 pub fn Range::to_string(Self) -> String
+pub fn Range::union(Self, Self) -> Self
+pub impl BitAnd for Range
+pub impl BitOr for Range
 pub impl Eq for Range
 pub impl Show for Range
+pub impl Sub for Range
 pub impl @debug.Debug for Range
 pub impl @json.FromJson for Range
 pub impl @json.ToJson for Range
@@ -165,6 +265,12 @@ pub fn Release::to_string(Self) -> String
 pub impl Show for Release
 pub impl @debug.Debug for Release
 
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct Span {
+  lo : Bound[Version]
+  hi : Bound[Version]
+}
+
 pub(all) struct Syntax {
   allow_v_prefix : Bool
   allow_equals_prefix : Bool
@@ -181,15 +287,22 @@ pub(all) struct Syntax {
   allow_xrange : Bool
   allow_empty : Bool
   prerelease_policy : PrereleasePolicy
+  dialect : Dialect
 }
 pub fn Syntax::cargo() -> Self
+pub fn Syntax::custom(&VersionDialect, name? : String) -> Self
 pub fn Syntax::default() -> Self
 pub fn Syntax::equal(Self, Self) -> Bool
 pub fn Syntax::from_name(String) -> Self?
+pub fn Syntax::go_mod() -> Self
+pub fn Syntax::maven() -> Self
 pub fn Syntax::name(Self) -> String?
 pub fn Syntax::not_equal(Self, Self) -> Bool
 pub fn Syntax::npm() -> Self
 pub fn Syntax::output(Self, &Logger) -> Unit
+pub fn Syntax::pep440() -> Self
+#callsite(autofill(loc))
+pub fn Syntax::resolve(base? : Self, allow_v_prefix? : Bool, default_op? : DefaultOp, tilde_bump? : TildeBump, prerelease_policy? : PrereleasePolicy, wins? : @moonknob.Wins, clash? : @moonknob.OnClash[Self], loc~ : SourceLoc) -> Self
 pub fn Syntax::ruby() -> Self
 pub fn Syntax::strict() -> Self
 pub fn Syntax::to_string(Self) -> String
@@ -219,6 +332,7 @@ pub fn Version::core_string(Self) -> String
 pub fn Version::equal(Self, Self) -> Bool
 pub fn Version::from_bigint(@bigint.BigInt, @bigint.BigInt, @bigint.BigInt) -> Self
 pub fn Version::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn Version::from_parts(@bigint.BigInt, @bigint.BigInt, @bigint.BigInt, pre? : Array[Identifier], build? : Array[String]) -> Self
 pub fn Version::ge(Self, Self) -> Bool
 pub fn Version::gt(Self, Self) -> Bool
 pub fn Version::hash(Self) -> Int32
@@ -230,6 +344,7 @@ pub fn Version::le(Self, Self) -> Bool
 pub fn Version::lt(Self, Self) -> Bool
 pub fn Version::major(Self) -> @bigint.BigInt
 pub fn Version::minor(Self) -> @bigint.BigInt
+#as_free_fn(version)
 pub fn Version::new(Int32, Int32, Int32) -> Self
 pub fn Version::not_equal(Self, Self) -> Bool
 pub fn Version::output(Self, &Logger) -> Unit
@@ -241,6 +356,7 @@ pub fn Version::same_core(Self, Self) -> Bool
 pub fn Version::to_json(Self) -> @json.Json
 pub fn Version::to_repr(Self) -> @debug.Repr
 pub fn Version::to_string(Self) -> String
+pub fn Version::total_cmp(Self, Self) -> Int32
 pub impl Compare for Version
 pub impl Eq for Version
 pub impl Hash for Version
@@ -252,3 +368,9 @@ pub impl @json.ToJson for Version
 // Type aliases
 
 // Traits
+#must_implement_one(parse_version, parse_range)
+pub(open) trait VersionDialect {
+  fn parse_version(Self, StringView) -> Version raise Refused = _
+  fn parse_range(Self, StringView) -> Range raise Refused = _
+  fn format_range(Self, Range) -> String = _
+}
